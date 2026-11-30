@@ -4,5 +4,5 @@
 
 set -e
 
-cargo sort --workspace --config .config/tomlfmt.toml
+cargo sort --config .config/tomlfmt.toml
 taplo format --config .config/taplo.toml
