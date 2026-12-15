@@ -1,3 +1,4 @@
+mod container;
 mod model;
 mod pool;
 pub(crate) mod tls;
@@ -9,6 +10,7 @@ use std::{
   time::{Duration, Instant},
 };
 
+pub use container::{Container, ContainerMetrics};
 use futures_util::{SinkExt, StreamExt};
 use getset::Getters;
 pub use model::{AppStats, Application, Metrics, NetworkTotals, SystemInfo};
@@ -161,6 +163,11 @@ pub struct State {
   apps: Option<Vec<Application>>,
   apps_error: Option<String>,
   apps_updated_at: Option<Instant>,
+  containers: Option<Vec<Container>>,
+  containers_error: Option<String>,
+  container_metrics: BTreeMap<u64, ContainerMetrics>,
+  container_metrics_error: Option<String>,
+  container_metrics_updated_at: Option<Instant>,
   error: Option<String>,
   history: VecDeque<Arc<Metrics>>,
   network_totals: BTreeMap<String, NetworkTotals>,
@@ -303,6 +310,14 @@ async fn monitor(
   let collection = format!("reporting.realtime:{{\"interval\":{interval}}}");
   client.call("core.subscribe", json!([collection])).await?;
   let app_collection = format!("app.stats:{{\"interval\":{interval}}}");
+  let container_collection = format!("container.metrics:{{\"interval\":{interval}}}");
+  let mut container_subscribed = false;
+  state.containers = None;
+  state.container_metrics.clear();
+  state.container_metrics_updated_at = None;
+  state.container_metrics_error = None;
+  state.containers_error =
+    (*server.api_version() != Version::V27).then(|| "LXC requires API 27 and CONTAINER_READ".into());
   let mut app_subscribed = false;
   let mut retry_subscription = tokio::time::interval(Duration::from_secs(30));
   retry_subscription.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -327,12 +342,21 @@ async fn monitor(
     tokio::select! {
       _ = sender.closed() => return Ok(()),
       _ = pool_refresh.tick(), if *server.api_version() == Version::V27 => {
+        if !requests.values().any(|(method, _)| *method == "container.query") {
+          let id = client.request("container.query", json!([])).await?;
+          requests.insert(id, ("container.query", Instant::now() + Duration::from_secs(15)));
+        }
         if !requests.values().any(|(method, _)| method.starts_with("zpool.")) {
           let id = client.request("zpool.query", json!([{"scan":true,"expand":true,"topology":true}])).await?;
           requests.insert(id, ("zpool.query", Instant::now() + Duration::from_secs(15)));
         }
       }
       _ = retry_subscription.tick() => {
+        if *server.api_version() == Version::V27 && !container_subscribed
+          && !requests.values().any(|(method, _)| *method == "container.metrics") {
+          let id = client.request("core.subscribe", json!([container_collection])).await?;
+          requests.insert(id, ("container.metrics", Instant::now() + Duration::from_secs(15)));
+        }
         if !app_subscribed && !requests.values().any(|(method, _)| *method == "app.stats") {
           let id = client.request("core.subscribe", json!([app_collection])).await?;
           requests.insert(id, ("app.stats", Instant::now() + Duration::from_secs(15)));
@@ -351,6 +375,18 @@ async fn monitor(
         if let Some((method, _)) = message["id"].as_u64().and_then(|id| requests.remove(&id)) {
           let result = rpc_result(message, if method == "app.stats" { "core.subscribe" } else { method });
           match method {
+            "container.query" => match result.and_then(|value| Ok(serde_json::from_value::<Vec<Container>>(value)?)) {
+              Ok(containers) => {
+                state.container_metrics.retain(|id, _| containers.iter().any(|container| container.id() == id && container.state() == "RUNNING"));
+                state.containers = Some(containers);
+                state.containers_error = None;
+              }
+              Err(error) => state.containers_error = Some(error.to_string()),
+            },
+            "container.metrics" => match result {
+              Ok(_) => container_subscribed = true,
+              Err(error) => state.container_metrics_error = Some(error.to_string()),
+            },
             "zpool.query" | "zpool.extra" => {
               match result.and_then(|value| Ok(serde_json::from_value::<Vec<PoolStatus>>(value)?)) {
                 Ok(mut pools) => {
@@ -402,7 +438,11 @@ async fn monitor(
         }
         let name = message["params"]["collection"].as_str().unwrap_or("");
         if message["method"] == "notify_unsubscribed" {
-          if name == app_collection || name == "app.stats" {
+          if name == container_collection || name == "container.metrics" {
+            container_subscribed = false;
+            state.container_metrics_error = Some("LXC subscription ended; retrying".into());
+            sender.send_replace(state.clone());
+          } else if name == app_collection || name == "app.stats" {
             app_subscribed = false;
             state.app_stats_error = Some("app stats subscription ended; retrying".into());
             sender.send_replace(state.clone());
@@ -410,7 +450,17 @@ async fn monitor(
             return Err(Error::Protocol("server ended the metrics subscription; check REPORTING_READ permission".into()));
           }
         }
-        if message["method"] == "collection_update"
+        if message["method"] == "collection_update" && (name == container_collection || name == "container.metrics") {
+          match serde_json::from_value(message["params"]["fields"].clone()) {
+            Ok(metrics) => {
+              state.container_metrics = metrics;
+              state.container_metrics_error = None;
+              state.container_metrics_updated_at = Some(received);
+            }
+            Err(_) => state.container_metrics_error = Some("Invalid LXC metrics".into()),
+          }
+          sender.send_replace(state.clone());
+        } else if message["method"] == "collection_update"
           && (name == collection || name == "reporting.realtime")
         {
           let metrics = server.api_version().metrics(message["params"]["fields"].clone())?;
@@ -439,6 +489,8 @@ async fn monitor(
           match *method {
             "system.info" => state.system_error = error,
             "app.query" => state.apps_error = error,
+            "container.query" => state.containers_error = error,
+            "container.metrics" => state.container_metrics_error = error,
             "zpool.query" | "zpool.extra" => state.pools_error = error,
             _ => state.app_stats_error = error,
           }
@@ -506,6 +558,7 @@ mod tests {
             }
             "system.version" => json!("TrueNAS-25.10.8"),
             "zpool.query" => json!([{"name":"offline","status":"OFFLINE","healthy":false}]),
+            "container.query" => json!([]),
             "core.subscribe" => json!(true),
             "system.info" => json!({"model":"Test CPU","loadavg":[1.0,2.0,3.0],"uptime_seconds":120}),
             "app.query" => {
@@ -538,6 +591,8 @@ mod tests {
                 "memory":{"physical_memory_total":1000,"physical_memory_available":400,"arc_size":200},
                 "interfaces":{"eth0":{"link_state":"LINK_STATE_UP","received_bytes_rate":100,"sent_bytes_rate":50}}
               })
+            } else if collection.starts_with("container.metrics") {
+              json!({})
             } else {
               json!([{"app_name":"postgres","cpu_usage":2.5,"memory":100,
               "networks":[],"blkio":{"read":10,"write":20}}])

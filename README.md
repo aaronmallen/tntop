@@ -79,6 +79,12 @@ Verified on TrueNAS-27.0.0: both versioned endpoints authenticate, return
 The live samples include CPU, memory, network, pool capacity, disk I/O, and
 11 Apps. This check used loopback WebSockets through SSH on December 15, 2026.
 
+Press **L** for LXC containers, separate from Docker Apps. This view needs
+API 27 and `CONTAINER_READ`. CPU uses percent, memory MiB, and disk I/O KiB/s.
+Enter shows throttling and pressure, the time workloads wait for resources.
+The live 27.0.0 server had no LXC containers; populated metrics use fixtures
+checked against that build's schema and ID mapping.
+
 Add a server using its HTTP or HTTPS origin, such as `https://nas.local` or
 `http://nas.local:8080`. Do not include a path, credentials or query string.
 

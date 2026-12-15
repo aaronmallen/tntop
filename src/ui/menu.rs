@@ -10,6 +10,7 @@ use super::{Ui, view::panel};
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Menu {
+  Containers,
   Main(usize),
   Options,
   Help(usize),
@@ -28,6 +29,7 @@ pub(super) fn handle(ui: &mut Ui, key: KeyCode) -> Option<bool> {
       KeyCode::Esc | KeyCode::Backspace | KeyCode::Enter | KeyCode::Char('q' | 'h' | 'H' | ' ')
     ),
     Some(Menu::Update) => key == KeyCode::Esc,
+    Some(Menu::Containers) => matches!(key, KeyCode::Esc | KeyCode::Char('q' | 'L')),
     Some(Menu::Storage(_)) => matches!(key, KeyCode::Esc | KeyCode::Char('q' | 'S')),
     _ => false,
   };
@@ -65,6 +67,7 @@ pub(super) fn handle(ui: &mut Ui, key: KeyCode) -> Option<bool> {
     }
     KeyCode::F(2) | KeyCode::Char('o') => ui.menu = Some(Menu::Options),
     KeyCode::Char('S') if !ui.picker => ui.menu = Some(Menu::Storage(0)),
+    KeyCode::Char('L') if !ui.picker => ui.menu = Some(Menu::Containers),
     KeyCode::F(1) | KeyCode::Char('?') | KeyCode::Char('h' | 'H') => ui.menu = Some(Menu::Help(0)),
     KeyCode::Char('s') => {
       ui.menu = None;

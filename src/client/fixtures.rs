@@ -61,6 +61,30 @@ pub(crate) fn without_apps() -> State {
   state
 }
 
+pub(crate) fn with_containers(removed: bool) -> State {
+  let mut state = state();
+  state.containers = Some(
+    serde_json::from_value(if removed {
+      json!([
+        {"id":16,"name":"stopped","status":{"state":"STOPPED"}}
+      ])
+    } else {
+      json!([
+        {"id":15,"name":"running","status":{"state":"RUNNING"}},
+        {"id":16,"name":"stopped","status":{"state":"STOPPED"}}
+      ])
+    })
+    .unwrap(),
+  );
+  state.container_metrics = serde_json::from_value(json!({
+    "15":{"cpu":{"cpu_system_percentage":2,"cpu_user_percentage":3},"io":{"io_read_kib_s":12},
+      "mem_usage":{"mem_usage_ram_mib":28},"throttled":{"throttled_throttled_percentage":1}}
+  }))
+  .unwrap();
+  state.container_metrics_updated_at = Some(Instant::now());
+  state
+}
+
 pub(crate) fn with_pool_status() -> State {
   let mut state = state();
   state.pools = serde_json::from_value(json!([

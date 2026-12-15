@@ -39,6 +39,8 @@ pub(super) fn draw(frame: &mut Frame, ui: &mut Ui, settings: &Settings) {
     super::options::draw(frame, ui, settings);
   } else if matches!(ui.menu, Some(super::menu::Menu::Storage(_))) {
     super::storage::draw(frame, ui, settings);
+  } else if ui.menu == Some(super::menu::Menu::Containers) {
+    super::containers::draw(frame, ui, settings);
   } else {
     super::menu::draw(frame, ui);
   }
@@ -595,6 +597,7 @@ mod tests {
 
   fn ui() -> Ui {
     Ui {
+      containers: Default::default(),
       background: None,
       app_row: 0,
       app_selected: None,

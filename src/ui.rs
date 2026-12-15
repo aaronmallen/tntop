@@ -1,6 +1,7 @@
 mod apps;
 mod banner;
 mod clock;
+mod containers;
 mod display;
 mod help;
 mod input;
@@ -61,6 +62,7 @@ impl Drop for Session {
 
 #[derive(Default)]
 struct Ui {
+  containers: containers::View,
   background: Option<ratatui::buffer::Buffer>,
   app_row: usize,
   app_selected: Option<String>,
@@ -116,6 +118,7 @@ pub async fn run(
     return Err(Error::NoTerminal);
   }
   let mut ui = Ui {
+    containers: Default::default(),
     background: None,
     app_row: 0,
     app_selected: None,
@@ -312,6 +315,9 @@ async fn run_terminal(
       if matches!(ui.menu, Some(menu::Menu::Storage(_))) && matches!(key.code, KeyCode::Char('[' | ']')) {
         storage::cycle(ui, settings, key.code == KeyCode::Char('['));
         ui.menu = Some(menu::Menu::Storage(0));
+        continue;
+      }
+      if ui.menu == Some(menu::Menu::Containers) && containers::handle(ui, key.code) {
         continue;
       }
       if let Some(quit) = menu::handle(ui, key.code) {
