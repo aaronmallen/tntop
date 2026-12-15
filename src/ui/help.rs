@@ -74,6 +74,8 @@ fn lines() -> Vec<&'static str> {
     "  a / y             Toggle automatic / synchronized network scales",
     "  z                 Reset displayed totals; press again for full session",
     "  [ / ]             Previous / next storage pool",
+    "  S                 Pool health, scrub and RAIDZ expansion details",
+    "                    Requires API 27 and POOL_READ; refreshes every 30s",
     "",
     "Help",
     "  Up / Down         Scroll one line",

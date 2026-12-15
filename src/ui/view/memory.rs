@@ -134,7 +134,7 @@ fn disks(
   } else {
     Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(inner)
   };
-  let entries = super::super::storage::names(metrics, settings.disks_filter());
+  let entries = super::super::storage::names(state, settings.disks_filter());
   if !selected.as_ref().is_some_and(|name| entries.contains(name)) {
     *selected = entries.first().cloned();
   }
@@ -153,22 +153,31 @@ fn disks(
     .take(visible.min(entries.len()))
     .enumerate()
   {
-    let pool = &metrics.pools()[name];
+    let pool = metrics.pools().get(name);
+    let health = state.pools().iter().find(|pool| pool.name() == name);
     let y = pools.y + row as u16 * 3;
     if y >= pools.bottom() {
       break;
     }
     frame.render_widget(
       Paragraph::new(format!(
-        "{name} {}",
-        pool.total().map(&bytes).unwrap_or_else(|| "N/A".into())
+        "{name} {} {}",
+        pool
+          .and_then(|pool| pool.total())
+          .map(&bytes)
+          .unwrap_or_else(|| "N/A".into()),
+        if state.pools_error().is_some() || state.error().is_some() {
+          "health stale/N/A"
+        } else {
+          health.map(|pool| pool.status().as_str()).unwrap_or("health N/A")
+        }
       ))
       .style(Style::default().fg(theme.color("title"))),
       Rect::new(pools.x, y, pools.width, 1),
     );
     if y + 1 < pools.bottom() {
       let row = Rect::new(pools.x, y + 1, pools.width, 1);
-      if let Some((used, total)) = pool.used().zip(pool.total()) {
+      if let Some((used, total)) = pool.and_then(|pool| pool.used().zip(pool.total())) {
         meter(
           frame,
           row,
@@ -186,7 +195,10 @@ fn disks(
       frame.render_widget(
         Paragraph::new(format!(
           "Free {}",
-          pool.available().map(&bytes).unwrap_or_else(|| "N/A".into())
+          pool
+            .and_then(|pool| pool.available())
+            .map(&bytes)
+            .unwrap_or_else(|| "N/A".into())
         ))
         .style(Style::default().fg(theme.color("graph_text"))),
         Rect::new(pools.x, y + 2, pools.width, 1),

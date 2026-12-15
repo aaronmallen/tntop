@@ -1,4 +1,5 @@
 mod model;
+mod pool;
 pub(crate) mod tls;
 mod v25_10;
 
@@ -11,6 +12,7 @@ use std::{
 use futures_util::{SinkExt, StreamExt};
 use getset::Getters;
 pub use model::{AppStats, Application, Metrics, NetworkTotals, SystemInfo};
+pub use pool::PoolStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
@@ -162,6 +164,9 @@ pub struct State {
   error: Option<String>,
   history: VecDeque<Arc<Metrics>>,
   network_totals: BTreeMap<String, NetworkTotals>,
+  pools: Vec<PoolStatus>,
+  pools_error: Option<String>,
+  pools_updated_at: Option<Instant>,
   system_error: Option<String>,
   system_info: Option<SystemInfo>,
   system_updated_at: Option<Instant>,
@@ -304,6 +309,11 @@ async fn monitor(
   let mut refresh = tokio::time::interval(Duration::from_millis(update_ms.max(2000)));
   refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
   let mut last_sample = Instant::now();
+  let mut pool_refresh = tokio::time::interval(Duration::from_secs(30));
+  pool_refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
+  if *server.api_version() != Version::V27 {
+    state.pools_error = Some("Pool health requires API 27 and POOL_READ".into());
+  }
   let mut last_app_sample = Instant::now();
   let mut previous_sample = None;
   let mut requests = BTreeMap::<u64, (&str, Instant)>::new();
@@ -315,6 +325,12 @@ async fn monitor(
       .unwrap_or_else(|| Instant::now() + Duration::from_secs(15));
     tokio::select! {
       _ = sender.closed() => return Ok(()),
+      _ = pool_refresh.tick(), if *server.api_version() == Version::V27 => {
+        if !requests.values().any(|(method, _)| method.starts_with("zpool.")) {
+          let id = client.request("zpool.query", json!([{"scan":true,"expand":true}])).await?;
+          requests.insert(id, ("zpool.query", Instant::now() + Duration::from_secs(15)));
+        }
+      }
       _ = retry_subscription.tick() => {
         if !app_subscribed && !requests.values().any(|(method, _)| *method == "app.stats") {
           let id = client.request("core.subscribe", json!([app_collection])).await?;
@@ -334,6 +350,27 @@ async fn monitor(
         if let Some((method, _)) = message["id"].as_u64().and_then(|id| requests.remove(&id)) {
           let result = rpc_result(message, if method == "app.stats" { "core.subscribe" } else { method });
           match method {
+            "zpool.query" | "zpool.extra" => {
+              match result.and_then(|value| Ok(serde_json::from_value::<Vec<PoolStatus>>(value)?)) {
+                Ok(pools) => {
+                  if method == "zpool.query" {
+                    state.pools = pools;
+                    let missing: Vec<_> = state.history.back().into_iter()
+                      .flat_map(|metrics| metrics.pools().keys())
+                      .filter(|name| !state.pools.iter().any(|pool| pool.name() == *name)).cloned().collect();
+                    if !missing.is_empty() {
+                      let id = client.request("zpool.query", json!([{"pool_names":missing,"scan":true,"expand":true}])).await?;
+                      requests.insert(id, ("zpool.extra", Instant::now() + Duration::from_secs(15)));
+                    }
+                  } else {
+                    state.pools.extend(pools);
+                  }
+                  state.pools_error = None;
+                  state.pools_updated_at = Some(received);
+                }
+                Err(error) => state.pools_error = Some(error.to_string()),
+              }
+            },
             "system.info" => match result.and_then(|value| server.api_version().system_info(value)) {
               Ok(info) => {
                 state.system_info = Some(info);
@@ -397,6 +434,7 @@ async fn monitor(
           match *method {
             "system.info" => state.system_error = error,
             "app.query" => state.apps_error = error,
+            "zpool.query" | "zpool.extra" => state.pools_error = error,
             _ => state.app_stats_error = error,
           }
           false
@@ -462,6 +500,7 @@ mod tests {
               json!(authenticated)
             }
             "system.version" => json!("TrueNAS-25.10.8"),
+            "zpool.query" => json!([{"name":"offline","status":"OFFLINE","healthy":false}]),
             "core.subscribe" => json!(true),
             "system.info" => json!({"model":"Test CPU","loadavg":[1.0,2.0,3.0],"uptime_seconds":120}),
             "app.query" => {
@@ -470,7 +509,8 @@ mod tests {
             _ => panic!("unexpected method {method}"),
           };
           let denied = !details_allowed
-            && (method == "system.info"
+            && (method == "zpool.query"
+              || method == "system.info"
               || method == "app.query"
               || (method == "core.subscribe" && request["params"][0].as_str().unwrap().starts_with("app.stats")));
           let reply = if denied {
@@ -933,6 +973,9 @@ mod tests {
         assert!(state.apps().is_none());
         assert!(state.apps_error().as_ref().unwrap().contains("app.query"));
         assert!(!state.apps_error().as_ref().unwrap().contains("private server details"));
+        if version == Version::V27 {
+          assert!(state.pools_error().is_some() || state.pools_updated_at().is_none());
+        }
         assert_eq!(state.history().back().unwrap().cpu()["cpu"].usage(), 25.0);
         drop(receiver);
         timeout(Duration::from_secs(5), task).await.unwrap().unwrap();

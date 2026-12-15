@@ -37,6 +37,8 @@ pub(super) fn draw(frame: &mut Frame, ui: &mut Ui, settings: &Settings) {
   }
   if ui.menu == Some(super::menu::Menu::Options) {
     super::options::draw(frame, ui, settings);
+  } else if matches!(ui.menu, Some(super::menu::Menu::Storage(_))) {
+    super::storage::draw(frame, ui, settings);
   } else {
     super::menu::draw(frame, ui);
   }

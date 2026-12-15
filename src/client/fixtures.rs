@@ -61,6 +61,18 @@ pub(crate) fn without_apps() -> State {
   state
 }
 
+pub(crate) fn with_pool_status() -> State {
+  let mut state = state();
+  state.pools = serde_json::from_value(json!([
+    {"name":"offline","status":"OFFLINE","healthy":false},
+    {"name":"storage_share","status":"DEGRADED","healthy":false,"status_detail":"Replace failed device",
+      "scan":{"function":"RESILVER","state":"SCANNING","percentage":50,"total_secs_left":10}}
+  ]))
+  .unwrap();
+  state.pools_updated_at = Some(Instant::now());
+  state
+}
+
 pub(crate) fn disconnected() -> State {
   State {
     error: Some("connection closed".into()),

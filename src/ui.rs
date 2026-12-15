@@ -309,6 +309,11 @@ async fn run_terminal(
         }
         continue;
       }
+      if matches!(ui.menu, Some(menu::Menu::Storage(_))) && matches!(key.code, KeyCode::Char('[' | ']')) {
+        storage::cycle(ui, settings, key.code == KeyCode::Char('['));
+        ui.menu = Some(menu::Menu::Storage(0));
+        continue;
+      }
       if let Some(quit) = menu::handle(ui, key.code) {
         if quit {
           return Ok(());

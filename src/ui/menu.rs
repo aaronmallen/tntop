@@ -13,6 +13,7 @@ pub(super) enum Menu {
   Main(usize),
   Options,
   Help(usize),
+  Storage(usize),
   Update,
 }
 
@@ -27,10 +28,22 @@ pub(super) fn handle(ui: &mut Ui, key: KeyCode) -> Option<bool> {
       KeyCode::Esc | KeyCode::Backspace | KeyCode::Enter | KeyCode::Char('q' | 'h' | 'H' | ' ')
     ),
     Some(Menu::Update) => key == KeyCode::Esc,
+    Some(Menu::Storage(_)) => matches!(key, KeyCode::Esc | KeyCode::Char('q' | 'S')),
     _ => false,
   };
   if close {
     ui.menu = ui.menu_parent.take().map(Menu::Main);
+    return Some(false);
+  }
+  if let Some(Menu::Storage(offset)) = &mut ui.menu {
+    match key {
+      KeyCode::Up => *offset = offset.saturating_sub(1),
+      KeyCode::Down => *offset = offset.saturating_add(1),
+      KeyCode::PageUp => *offset = offset.saturating_sub(10),
+      KeyCode::PageDown => *offset = offset.saturating_add(10),
+      KeyCode::Home => *offset = 0,
+      _ => {}
+    }
     return Some(false);
   }
   if let Some(Menu::Main(row)) = ui.menu {
@@ -51,6 +64,7 @@ pub(super) fn handle(ui: &mut Ui, key: KeyCode) -> Option<bool> {
       };
     }
     KeyCode::F(2) | KeyCode::Char('o') => ui.menu = Some(Menu::Options),
+    KeyCode::Char('S') if !ui.picker => ui.menu = Some(Menu::Storage(0)),
     KeyCode::F(1) | KeyCode::Char('?') | KeyCode::Char('h' | 'H') => ui.menu = Some(Menu::Help(0)),
     KeyCode::Char('s') => {
       ui.menu = None;
