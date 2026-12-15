@@ -1,0 +1,172 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]+.*"
+
+env:
+  GITHUB_TOKEN: ""
+  MISE_SKILLS_FETCH: "false"
+  MISE_SKILLS_AUTO_SYNC: "false"
+
+jobs:
+  check:
+    uses: ./.forgejo/workflows/ci.yml
+
+  create-release:
+    needs: check
+    runs-on: aa-ci-rust-linux
+    timeout-minutes: 30
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: https://github.com/jdx/mise-action@v5
+        with:
+          cache: false
+          github_token: ""
+      - uses: https://github.com/taiki-e/install-action@v2
+        with:
+          tool: parse-changelog
+          fallback: none
+      - name: Validate the version and read the changelog
+        id: changelog
+        env:
+          TAG: ${{ forgejo.ref_name }}
+        run: |
+          set -eu
+          printf '%s\n' "$TAG" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          package=$(cargo pkgid --locked)
+          test "${package##*[#@]}" = "$TAG"
+          notes=$(parse-changelog CHANGELOG.md "$TAG")
+          test -n "$notes"
+          delimiter=$(cat /proc/sys/kernel/random/uuid)
+          printf 'body<<%s\n%s\n%s\n' "$delimiter" "$notes" "$delimiter" >> "$FORGEJO_OUTPUT"
+      - uses: https://gitea.com/actions/gitea-release-action@v1
+        with:
+          server_url: https://aaronmallen.dev
+          body: ${{ steps.changelog.outputs.body }}
+          draft: true
+          token: ${{ secrets.PACKAGE_RELEASE_TOKEN }}
+
+  upload-assets:
+    needs: create-release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: aa-ci-rust-macos
+            tar: all
+            zip: none
+          - target: x86_64-unknown-linux-gnu
+            runner: aa-ci-rust-linux
+            tar: all
+            zip: none
+          - target: x86_64-pc-windows-gnu
+            runner: aa-ci-rust-linux
+            tar: none
+            zip: all
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: https://github.com/jdx/mise-action@v5
+        with:
+          cache: false
+          github_token: ""
+      - name: Install Linux build tools
+        if: matrix.runner == 'aa-ci-rust-linux'
+        run: |
+          apt-get update
+          apt-get install -y gcc-x86-64-linux-gnu gcc-mingw-w64-x86-64 jq zip
+      - name: Install macOS build tools
+        if: matrix.runner == 'aa-ci-rust-macos'
+        run: brew install jq gnu-tar
+      - uses: https://github.com/taiki-e/upload-rust-binary-action@v1
+        id: build
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: x86_64-linux-gnu-gcc
+          CC_x86_64_unknown_linux_gnu: x86_64-linux-gnu-gcc
+          AR_x86_64_unknown_linux_gnu: x86_64-linux-gnu-ar
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+          AR_x86_64_pc_windows_gnu: x86_64-w64-mingw32-ar
+        with:
+          bin: tntop
+          target: ${{ matrix.target }}
+          archive: tntop-$tag-$target
+          leading-dir: true
+          tar: ${{ matrix.tar }}
+          zip: ${{ matrix.zip }}
+          checksum: sha256
+          locked: true
+          build-tool: cargo
+          dry-run: true
+          dry-run-intended: true
+      - uses: https://gitea.com/actions/gitea-release-action@v1
+        with:
+          server_url: https://aaronmallen.dev
+          draft: true
+          files: |
+            ${{ steps.build.outputs.tar }}
+            ${{ steps.build.outputs.zip }}
+          token: ${{ secrets.PACKAGE_RELEASE_TOKEN }}
+      - uses: https://github.com/actions/upload-artifact@v3
+        with:
+          name: checksums-${{ matrix.target }}
+          path: ${{ steps.build.outputs.sha256 }}
+          if-no-files-found: error
+
+  publish-crates:
+    needs: upload-assets
+    runs-on: aa-ci-rust-linux
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        registry: [crates-io, forgejo]
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: https://github.com/jdx/mise-action@v5
+        with:
+          cache: false
+          github_token: ""
+      - name: Publish crate
+        env:
+          REGISTRY: ${{ matrix.registry }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRIES_FORGEJO_INDEX: sparse+https://aaronmallen.dev/api/packages/aaron/cargo/
+          CARGO_REGISTRIES_FORGEJO_TOKEN: Bearer ${{ secrets.PACKAGE_RELEASE_TOKEN }}
+          CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS: cargo:token
+        run: cargo publish --locked --registry "$REGISTRY"
+
+  publish-release:
+    needs: publish-crates
+    runs-on: aa-ci-rust-linux
+    timeout-minutes: 10
+    steps:
+      - uses: https://github.com/actions/download-artifact@v3
+        with:
+          path: checksums
+      - name: Combine checksums
+        run: |
+          cat checksums/*/*.sha256 > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 3
+      - uses: https://gitea.com/actions/gitea-release-action@v1
+        with:
+          server_url: https://aaronmallen.dev
+          draft: true
+          files: SHA256SUMS
+          token: ${{ secrets.PACKAGE_RELEASE_TOKEN }}
+      - name: Publish release
+        uses: https://gitea.com/actions/gitea-release-action@v1
+        with:
+          server_url: https://aaronmallen.dev
+          draft: false
+          token: ${{ secrets.PACKAGE_RELEASE_TOKEN }}
