@@ -911,6 +911,41 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn it_reauthenticates_without_tokens_and_restores_each_servers_subscriptions() {
+      for version in [Version::V25_10, Version::V27] {
+        let (server, peer) = server(true, true, vec![2, 3, 4]).await;
+        let server = server.with_api_version(version).with_username("test".into());
+        let key = if version == Version::V27 {
+          "1-testapikey"
+        } else {
+          "test-api-key"
+        };
+        let (mut receiver, interval, task) = watch(server, Zeroizing::new(key.into()), 2000);
+        for attempt in 1..=3 {
+          timeout(Duration::from_secs(5), async {
+            loop {
+              receiver.changed().await.unwrap();
+              let state = receiver.borrow();
+              if state.history.len() == attempt && state.app_history.len() == attempt {
+                assert!(state.error.is_none());
+                assert_eq!(state.network_totals["eth0"].downloaded(), 0.0);
+                break;
+              }
+            }
+          })
+          .await
+          .unwrap();
+          if attempt < 3 {
+            interval.send_replace((attempt as u64 + 2) * 1000);
+          }
+        }
+        drop(receiver);
+        timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+        timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
+      }
+    }
+
+    #[tokio::test]
     async fn it_fetches_smb_details_on_demand_without_stopping_metrics() {
       let (server, peer) = server(true, true, vec![2]).await;
       let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 2000);

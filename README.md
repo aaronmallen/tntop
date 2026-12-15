@@ -103,6 +103,20 @@ are not supported. Verified the Rust client against TrueNAS-27.0.0 over
 certificate-pinned HTTPS, including both dashboard subscriptions.
 SCRAM leaves HTTP dashboard traffic unencrypted; prefer HTTPS.
 
+Reconnects use the saved API key through the same authentication flow.
+On TrueNAS-27.0.0, SCRAM returns `SCRAM_RESPONSE` without a reconnect
+token; the legacy API 25.10 login returns a boolean. Neither flow used
+by tntop can request or renew a reconnect token. The server's
+`PASSWORD_PLAIN`, `API_KEY_PLAIN`, `OTP_TOKEN`, and `TOKEN_PLAIN` flows
+can request one through `login_options.reconnect_token` when their
+credentials permit token creation. tntop does not switch to these
+mechanisms to obtain a token.
+
+Each reconnect restores subscriptions and starts fresh rate baselines.
+Saved credentials stay in the keyring; the collector holds its own
+in-memory copy for reconnects. Rejected or expired credentials stop
+retries until you update the connection.
+
 ## Start and configure
 
 Run `tntop` in a terminal at least 70 columns by 24 rows. On first run,
