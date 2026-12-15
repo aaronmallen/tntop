@@ -320,7 +320,7 @@ fn age(instant: Option<std::time::Instant>) -> String {
     .unwrap_or_else(|| "waiting".into())
 }
 
-fn bytes(mut value: f64, base_10: bool) -> String {
+pub(super) fn bytes(mut value: f64, base_10: bool) -> String {
   let units = if base_10 {
     ["B", "kB", "MB", "GB", "TB", "PB"]
   } else {

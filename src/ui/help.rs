@@ -76,6 +76,8 @@ fn lines() -> Vec<&'static str> {
     "  [ / ]             Previous / next storage pool",
     "  S                 Pool health, scrub and RAIDZ expansion details",
     "                    Requires API 27 and POOL_READ; refreshes every 30s",
+    "                    Vdev rates use counter deltas; errors are counts",
+    "                    Parent and child I/O are not added together",
     "",
     "Help",
     "  Up / Down         Scroll one line",

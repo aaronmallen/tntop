@@ -82,6 +82,33 @@ pub(super) fn draw(frame: &mut ratatui::Frame, ui: &mut Ui, settings: &Settings)
         .map(|expand| expand.summary())
         .unwrap_or("No expansion reported".into()),
     ));
+    lines.push(Line::from("Vdev I/O: rates over the last refresh; errors are counts"));
+    for (depth, node) in pool.vdevs() {
+      lines.push(Line::from(format!(
+        "{}{} [{}] {}",
+        "  ".repeat(depth),
+        node.name(),
+        node.guid(),
+        node.state()
+      )));
+      lines.push(Line::from(match node.rates() {
+        Some([read, write, read_ops, write_ops]) => format!(
+          "  R {}/s W {}/s | R {read_ops:.1} ops/s W {write_ops:.1} ops/s",
+          super::view::bytes(*read, settings.base_10_sizes()),
+          super::view::bytes(*write, settings.base_10_sizes())
+        ),
+        None => "  I/O rates N/A (waiting for two samples)".into(),
+      }));
+      lines.push(Line::from(format!(
+        "  Errors: read {} write {} checksum {}",
+        node.stats().read_errors(),
+        node.stats().write_errors(),
+        node.stats().checksum_errors()
+      )));
+    }
+    if pool.topology().is_none() {
+      lines.push(Line::from("Vdev topology unavailable"));
+    }
   } else {
     lines.push(Line::from("Pool health unavailable; requires API 27 and POOL_READ"));
   }

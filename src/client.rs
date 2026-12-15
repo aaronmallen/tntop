@@ -310,6 +310,7 @@ async fn monitor(
   refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
   let mut last_sample = Instant::now();
   let mut pool_refresh = tokio::time::interval(Duration::from_secs(30));
+  let mut previous_pools = BTreeMap::<String, (PoolStatus, Instant)>::new();
   pool_refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
   if *server.api_version() != Version::V27 {
     state.pools_error = Some("Pool health requires API 27 and POOL_READ".into());
@@ -327,7 +328,7 @@ async fn monitor(
       _ = sender.closed() => return Ok(()),
       _ = pool_refresh.tick(), if *server.api_version() == Version::V27 => {
         if !requests.values().any(|(method, _)| method.starts_with("zpool.")) {
-          let id = client.request("zpool.query", json!([{"scan":true,"expand":true}])).await?;
+          let id = client.request("zpool.query", json!([{"scan":true,"expand":true,"topology":true}])).await?;
           requests.insert(id, ("zpool.query", Instant::now() + Duration::from_secs(15)));
         }
       }
@@ -352,14 +353,18 @@ async fn monitor(
           match method {
             "zpool.query" | "zpool.extra" => {
               match result.and_then(|value| Ok(serde_json::from_value::<Vec<PoolStatus>>(value)?)) {
-                Ok(pools) => {
+                Ok(mut pools) => {
+                  for pool in &mut pools {
+                    pool.record(previous_pools.get(pool.name()).map(|(previous, time)| (previous, received.duration_since(*time))));
+                    previous_pools.insert(pool.name().clone(), (pool.clone(), received));
+                  }
                   if method == "zpool.query" {
                     state.pools = pools;
                     let missing: Vec<_> = state.history.back().into_iter()
                       .flat_map(|metrics| metrics.pools().keys())
                       .filter(|name| !state.pools.iter().any(|pool| pool.name() == *name)).cloned().collect();
                     if !missing.is_empty() {
-                      let id = client.request("zpool.query", json!([{"pool_names":missing,"scan":true,"expand":true}])).await?;
+                      let id = client.request("zpool.query", json!([{"pool_names":missing,"scan":true,"expand":true,"topology":true}])).await?;
                       requests.insert(id, ("zpool.extra", Instant::now() + Duration::from_secs(15)));
                     }
                   } else {
