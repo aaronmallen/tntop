@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog], and this project adheres to [Semantic
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Added
+
+- TrueNAS 27 API support, with explicit API selection in server setup.
+  Existing connections keep using API 25.10 unless changed.
+- An ACT column for apps that require action, plus the latest available
+  application version in app details.
+- Pool health, scrub, resilver and RAIDZ expansion progress in storage
+  details, opened with **S**.
+- Nested vdev details with read/write byte and operation rates, device
+  states, and read/write/checksum error counts.
+- An **L** view for LXC containers with CPU, memory, disk I/O, throttling
+  and resource pressure readings.
+- A **B** view for SMB sessions, open files and locks, fetched while the
+  view is open.
+- Linux desktop launcher support, with icons and absolute executable paths
+  installed under the user's data directory.
+- A tagged release workflow for macOS, Linux and Windows archives,
+  checksums, changelog notes and Cargo publishing.
+
+### Changed
+
+- API 27 connections use SCRAM-SHA-512 authentication with server-proof
+  verification and no plaintext fallback. Server setup asks for the API
+  key owner's username; saved keys remain intact.
+- API 27 monitoring connections request read-only access after each login.
+  The footer shows whether enforcement succeeded, was denied or is
+  unsupported. Accounts with narrow read permissions can still connect.
+
 ## [0.2.2] - 2026-11-17
 
 ### Fixed
@@ -70,7 +100,8 @@ The format is based on [Keep a Changelog], and this project adheres to [Semantic
 
 - Initial release
 
-[Unreleased]: https://aaronmallen.dev/aaron/tntop/compare/0.2.2...HEAD
+[Unreleased]: https://aaronmallen.dev/aaron/tntop/compare/0.3.0...HEAD
+[0.3.0]: https://aaronmallen.dev/aaron/tntop/compare/0.2.2...0.3.0
 [0.2.2]: https://aaronmallen.dev/aaron/tntop/compare/0.2.1...0.2.2
 [0.2.1]: https://aaronmallen.dev/aaron/tntop/compare/0.2.0...0.2.1
 [0.2.0]: https://aaronmallen.dev/aaron/tntop/compare/0.1.0...0.2.0
