@@ -61,6 +61,21 @@ pub(crate) fn without_apps() -> State {
   state
 }
 
+pub(crate) fn with_smb(removed: bool, service: &str, error: Option<&str>) -> State {
+  let mut state = state();
+  state.smb.sessions = Some(
+    serde_json::from_value(if removed {
+      json!([])
+    } else {
+      json!([{"session_id":"1","username":"user","hostname":"client"}])
+    })
+    .unwrap(),
+  );
+  state.smb.service = Some(service.into());
+  state.smb.error = error.map(str::to_owned);
+  state
+}
+
 pub(crate) fn with_containers(removed: bool) -> State {
   let mut state = state();
   state.containers = Some(

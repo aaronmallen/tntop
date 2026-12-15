@@ -12,6 +12,7 @@ mod mouse;
 mod network;
 mod options;
 mod preset;
+mod smb;
 mod storage;
 mod theme;
 mod update;
@@ -62,6 +63,7 @@ impl Drop for Session {
 
 #[derive(Default)]
 struct Ui {
+  smb: smb::View,
   containers: containers::View,
   background: Option<ratatui::buffer::Buffer>,
   app_row: usize,
@@ -118,6 +120,7 @@ pub async fn run(
     return Err(Error::NoTerminal);
   }
   let mut ui = Ui {
+    smb: Default::default(),
     containers: Default::default(),
     background: None,
     app_row: 0,
@@ -318,6 +321,9 @@ async fn run_terminal(
         continue;
       }
       if ui.menu == Some(menu::Menu::Containers) && containers::handle(ui, key.code) {
+        continue;
+      }
+      if ui.menu == Some(menu::Menu::Smb) && smb::handle(ui, key.code) {
         continue;
       }
       if let Some(quit) = menu::handle(ui, key.code) {

@@ -271,6 +271,7 @@ pub(super) async fn open(ui: &mut Ui, settings: &Settings) -> Result<(), Error> 
   }
   ui.app_row = 0;
   ui.containers = Default::default();
+  ui.smb = Default::default();
   ui.app_selected = None;
   ui.app_follow = None;
   ui.app_paused = None;
@@ -290,6 +291,7 @@ mod tests {
 
   fn ui() -> Ui {
     Ui {
+      smb: Default::default(),
       containers: Default::default(),
       background: None,
       app_row: 0,

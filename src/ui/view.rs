@@ -16,6 +16,13 @@ use super::{Ui, theme::Theme};
 use crate::config::{GraphSymbol, Settings};
 
 pub(super) fn draw(frame: &mut Frame, ui: &mut Ui, settings: &Settings) {
+  if ui.menu != Some(super::menu::Menu::Smb) {
+    for session in ui.sessions.iter().flatten() {
+      if let Some(request) = session.receiver.borrow().smb_request() {
+        request.send_if_modified(|value| value.take().is_some());
+      }
+    }
+  }
   ui.hits.clear();
   if !settings.background_update()
     && ui.menu.is_some()
@@ -41,6 +48,8 @@ pub(super) fn draw(frame: &mut Frame, ui: &mut Ui, settings: &Settings) {
     super::storage::draw(frame, ui, settings);
   } else if ui.menu == Some(super::menu::Menu::Containers) {
     super::containers::draw(frame, ui, settings);
+  } else if ui.menu == Some(super::menu::Menu::Smb) {
+    super::smb::draw(frame, ui);
   } else {
     super::menu::draw(frame, ui);
   }
@@ -597,6 +606,7 @@ mod tests {
 
   fn ui() -> Ui {
     Ui {
+      smb: Default::default(),
       containers: Default::default(),
       background: None,
       app_row: 0,

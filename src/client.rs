@@ -1,6 +1,7 @@
 mod container;
 mod model;
 mod pool;
+mod smb;
 pub(crate) mod tls;
 mod v25_10;
 
@@ -17,6 +18,7 @@ pub use model::{AppStats, Application, Metrics, NetworkTotals, SystemInfo};
 pub use pool::PoolStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub use smb::Smb;
 use tokio::{
   net::TcpStream,
   sync::watch,
@@ -174,6 +176,8 @@ pub struct State {
   pools: Vec<PoolStatus>,
   pools_error: Option<String>,
   pools_updated_at: Option<Instant>,
+  smb: Smb,
+  smb_request: Option<watch::Sender<Option<String>>>,
   system_error: Option<String>,
   system_info: Option<SystemInfo>,
   system_updated_at: Option<Instant>,
@@ -253,13 +257,17 @@ pub fn watch(
   let (sender, receiver) = watch::channel(State::default());
   let (interval, mut updates) = watch::channel(update_ms.max(2000));
   let task = tokio::spawn(async move {
-    let mut state = State::default();
+    let (smb_request, mut smb_updates) = watch::channel(None);
+    let mut state = State {
+      smb_request: Some(smb_request),
+      ..State::default()
+    };
     let mut delay = 2;
     loop {
       let update_ms = *updates.borrow_and_update();
       log::debug!("starting collection at {update_ms} ms (API minimum 2000 ms)");
       let result = tokio::select! {
-        result = monitor(&server, &key, update_ms, &sender, &mut state) => result,
+        result = monitor(&server, &key, update_ms, &sender, &mut state, &mut smb_updates) => result,
         changed = updates.changed() => {
           if changed.is_err() { break; }
           delay = 2;
@@ -298,6 +306,7 @@ async fn monitor(
   update_ms: u64,
   sender: &watch::Sender<State>,
   state: &mut State,
+  smb_updates: &mut watch::Receiver<Option<String>>,
 ) -> Result<(), Error> {
   let mut client = Client::connect(server, key).await?;
   state.version = client
@@ -326,6 +335,11 @@ async fn monitor(
   let mut last_sample = Instant::now();
   let mut pool_refresh = tokio::time::interval(Duration::from_secs(30));
   let mut previous_pools = BTreeMap::<String, (PoolStatus, Instant)>::new();
+  let mut smb_refresh = tokio::time::interval(Duration::from_secs(10));
+  smb_refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
+  let mut smb_requested = None;
+  let mut smb_failed = false;
+  state.smb = Smb::default();
   pool_refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
   if *server.api_version() != Version::V27 {
     state.pools_error = Some("Pool health requires API 27 and POOL_READ".into());
@@ -341,6 +355,32 @@ async fn monitor(
       .unwrap_or_else(|| Instant::now() + Duration::from_secs(15));
     tokio::select! {
       _ = sender.closed() => return Ok(()),
+      _ = smb_updates.changed() => {
+        state.smb.details.clear();
+        state.smb.details_for = None;
+        smb_refresh.reset_immediately();
+        sender.send_replace(state.clone());
+      }
+      _ = smb_refresh.tick(), if smb_updates.borrow().is_some() => {
+        if !requests.values().any(|(method, _)| method.starts_with("smb.")) {
+          smb_requested = smb_updates.borrow_and_update().clone();
+          smb_failed = false;
+          for (alias, method, params) in [
+            ("smb.sessions", "smb.status", json!(["SESSIONS",[],{},{"fast":false}])),
+            ("smb.service", "service.query", json!([[["service","=","cifs"]],{"select":["state"]}])),
+          ] {
+            let id = client.request(method, params).await?;
+            requests.insert(id, (alias, Instant::now() + Duration::from_secs(15)));
+          }
+          if let Some(session) = smb_requested.as_ref().filter(|session| !session.is_empty()) {
+            state.smb.details_for = Some(session.clone());
+            for (alias, level) in [("smb.locks","LOCKS"),("smb.byterange","BYTERANGE")] {
+              let id = client.request("smb.status",json!([level,[],{},{"fast":false,"restrict_session":session}])).await?;
+              requests.insert(id,(alias,Instant::now()+Duration::from_secs(15)));
+            }
+          }
+        }
+      }
       _ = pool_refresh.tick(), if *server.api_version() == Version::V27 => {
         if !requests.values().any(|(method, _)| *method == "container.query") {
           let id = client.request("container.query", json!([])).await?;
@@ -375,6 +415,21 @@ async fn monitor(
         if let Some((method, _)) = message["id"].as_u64().and_then(|id| requests.remove(&id)) {
           let result = rpc_result(message, if method == "app.stats" { "core.subscribe" } else { method });
           match method {
+            "smb.sessions" => match result.and_then(|value| Ok(serde_json::from_value(value)?)) {
+              Ok(sessions) => state.smb.sessions = Some(sessions),
+              Err(error) => { smb_failed = true; state.smb.error = Some(error.to_string()); },
+            },
+            "smb.service" => {
+              state.smb.service = result.ok().and_then(|value| value[0]["state"].as_str().map(str::to_owned));
+            }
+            "smb.locks" | "smb.byterange" => {
+              if smb_requested == *smb_updates.borrow() {
+                match result.and_then(smb::records) {
+                  Ok(details) => { state.smb.details.insert(method.into(),details); }
+                  Err(error) => { smb_failed = true; state.smb.error = Some(error.to_string()); },
+                }
+              }
+            }
             "container.query" => match result.and_then(|value| Ok(serde_json::from_value::<Vec<Container>>(value)?)) {
               Ok(containers) => {
                 state.container_metrics.retain(|id, _| containers.iter().any(|container| container.id() == id && container.state() == "RUNNING"));
@@ -432,6 +487,9 @@ async fn monitor(
               Ok(_) => { app_subscribed = true; }
               Err(error) => state.app_stats_error = Some(error.to_string()),
             },
+          }
+          if method.starts_with("smb.") && !smb_failed && !requests.values().any(|(method, _)| method.starts_with("smb.")) {
+            state.smb.error = None;
           }
           sender.send_replace(state.clone());
           continue;
@@ -491,6 +549,8 @@ async fn monitor(
             "app.query" => state.apps_error = error,
             "container.query" => state.containers_error = error,
             "container.metrics" => state.container_metrics_error = error,
+            "smb.sessions" | "smb.locks" | "smb.byterange" => { smb_failed = true; state.smb.error = error; },
+            "smb.service" => state.smb.service = None,
             "zpool.query" | "zpool.extra" => state.pools_error = error,
             _ => state.app_stats_error = error,
           }
@@ -559,6 +619,17 @@ mod tests {
             "system.version" => json!("TrueNAS-25.10.8"),
             "zpool.query" => json!([{"name":"offline","status":"OFFLINE","healthy":false}]),
             "container.query" => json!([]),
+            "service.query" => json!([{"state":"RUNNING"}]),
+            "smb.status" => match request["params"][0].as_str().unwrap() {
+              "SESSIONS" => json!([{"session_id":"1","username":"test","hostname":"client"}]),
+              "LOCKS" => {
+                assert_eq!(request["params"][3]["restrict_session"], "1");
+                assert_eq!(request["params"][3]["fast"], false);
+                json!([{"filename":"test.txt","opens":{"1":{"sharemode":{"READ":true}}}}])
+              }
+              "BYTERANGE" => json!([]),
+              _ => panic!("unexpected SMB level"),
+            },
             "core.subscribe" => json!(true),
             "system.info" => json!({"model":"Test CPU","loadavg":[1.0,2.0,3.0],"uptime_seconds":120}),
             "app.query" => {
@@ -826,6 +897,40 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[tokio::test]
+    async fn it_fetches_smb_details_on_demand_without_stopping_metrics() {
+      let (server, peer) = server(true, true, vec![2]).await;
+      let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 2000);
+      timeout(Duration::from_secs(5), async {
+        while receiver.borrow().smb_request().is_none() {
+          receiver.changed().await.unwrap();
+        }
+        assert!(receiver.borrow().smb().sessions().is_none());
+        receiver
+          .borrow()
+          .smb_request()
+          .as_ref()
+          .unwrap()
+          .send_replace(Some("1".into()));
+        loop {
+          receiver.changed().await.unwrap();
+          if receiver.borrow().smb().details().len() == 2 && receiver.borrow().smb().sessions().is_some() {
+            break;
+          }
+        }
+      })
+      .await
+      .unwrap();
+      assert!(receiver.borrow().error().is_none());
+      assert_eq!(
+        receiver.borrow().smb().details()["smb.locks"][0]["filename"],
+        "test.txt"
+      );
+      drop(receiver);
+      timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+      timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn it_reconnects_a_silent_app_feed_and_keeps_it_stale_until_a_sample() {
