@@ -116,6 +116,23 @@ pub(super) async fn login(client: &mut Client, server: &Server, key: &str) -> Re
   Ok(())
 }
 
+pub(super) async fn restrict(client: &mut Client, version: super::Version) -> Result<&'static str, Error> {
+  if version != super::Version::V27 {
+    return Ok("Read-only not enforced: API 25.10");
+  }
+  match client.call("privilege.become_readonly", json!([])).await {
+    Ok(Value::Null) => Ok("Read-only enforced"),
+    Ok(_) => Err(Error::Protocol("invalid read-only restriction response".into())),
+    Err(Error::Rpc {
+      code: -32601, ..
+    }) => Ok("Read-only not enforced: unsupported"),
+    Err(Error::Rpc {
+      errno: Some(13), ..
+    }) => Ok("Read-only not enforced: denied"),
+    Err(error) => Err(error),
+  }
+}
+
 fn response_message<'a>(response: &'a Value, expected: &str) -> Result<&'a str, Error> {
   match response["response_type"].as_str() {
     Some("AUTH_ERR") => return Err(Error::Authentication),
@@ -188,6 +205,10 @@ pub(super) mod tests {
     let key = zeroize::Zeroizing::new(std::env::var("TNTOP_SMOKE_KEY").unwrap());
     let mut client = Client::connect(&server, &key).await.unwrap();
     assert_eq!(
+      restrict(&mut client, super::super::Version::V27).await.unwrap(),
+      "Read-only enforced"
+    );
+    assert_eq!(
       client.call("system.version", json!([])).await.unwrap(),
       "TrueNAS-27.0.0"
     );
@@ -218,6 +239,72 @@ pub(super) mod tests {
     })
     .await
     .unwrap();
+  }
+
+  #[tokio::test]
+  async fn it_distinguishes_read_only_enforcement_denial_and_missing_methods() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    for (response, expected) in [
+      (json!({"result":null}), Some("Read-only enforced")),
+      (
+        json!({"error":{"code":-32601}}),
+        Some("Read-only not enforced: unsupported"),
+      ),
+      (
+        json!({"error":{"code":-32000,"data":{"error":13}}}),
+        Some("Read-only not enforced: denied"),
+      ),
+      (json!({"error":{"code":-32000,"data":{"error":5}}}), None),
+      (json!({"result":false}), None),
+    ] {
+      let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+      let address = listener.local_addr().unwrap();
+      let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let mut restricted = false;
+        while let Some(Ok(Message::Text(message))) = socket.next().await {
+          let request: Value = serde_json::from_str(&message).unwrap();
+          let mut reply = match request["method"].as_str().unwrap() {
+            "auth.login_with_api_key" => json!({"result":true}),
+            "privilege.become_readonly" => {
+              restricted = response.get("result") == Some(&Value::Null);
+              response.clone()
+            }
+            "system.info" => json!({"result":{}}),
+            "pool.create" => {
+              assert!(restricted);
+              json!({"error":{"code":-32000,"data":{"error":13}}})
+            }
+            method => panic!("unexpected method: {method}"),
+          };
+          reply["id"] = request["id"].clone();
+          socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+        }
+      });
+      let server = Server::new("test".into(), format!("http://{address}").parse().unwrap()).unwrap();
+      let mut client = Client::connect(&server, "test").await.unwrap();
+      assert_eq!(
+        restrict(&mut client, super::super::Version::V25_10).await.unwrap(),
+        "Read-only not enforced: API 25.10"
+      );
+      assert_eq!(restrict(&mut client, super::super::Version::V27).await.ok(), expected);
+      if expected.is_some() {
+        assert!(client.call("system.info", json!([])).await.unwrap().is_object());
+      }
+      if expected == Some("Read-only enforced") {
+        assert!(matches!(
+          client.call("pool.create", json!([])).await,
+          Err(Error::Rpc {
+            errno: Some(13),
+            ..
+          })
+        ));
+      }
+      drop(client);
+      peer.await.unwrap();
+    }
   }
 
   #[tokio::test]

@@ -117,6 +117,21 @@ Saved credentials stay in the keyring; the collector holds its own
 in-memory copy for reconnects. Rejected or expired credentials stop
 retries until you update the connection.
 
+After each API 27 login, tntop calls `privilege.become_readonly` before
+collecting data. The footer says **Read-only enforced** only after the
+server confirms the restriction. On TrueNAS-27.0.0, this reduces the
+current connection's roles and redacts sensitive output. A live check
+with two connections using the same key confirmed that it leaves the
+other connection and fresh logins unchanged. Monitoring queries and
+dashboard subscriptions still work after the restriction.
+
+The call requires `READONLY_ADMIN`. If the server denies it or lacks the
+method, tntop keeps the account's existing permissions and shows
+**Read-only not enforced** with the reason. You do not need to grant
+broader roles to use an account with narrow read permissions. API 25.10
+also shows **Read-only not enforced**. Features whose read roles are
+missing report unavailable data.
+
 ## Start and configure
 
 Run `tntop` in a terminal at least 70 columns by 24 rows. On first run,

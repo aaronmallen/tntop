@@ -102,6 +102,11 @@ fn lines() -> Vec<&'static str> {
     "API 25.10 HTTP sends the API key without encryption.",
     "API 27 uses SCRAM with server proof; never falls back to plaintext.",
     "HTTP still leaves dashboard data unencrypted. Prefer HTTPS.",
+    "API 27 requests read-only access before monitoring, after every login.",
+    "The footer confirms enforcement or shows denied / unsupported.",
+    "The restriction requires READONLY_ADMIN and affects this connection.",
+    "Denied calls keep existing roles; narrow read accounts still work.",
+    "API 25.10 does not request read-only enforcement.",
     "Disk I/O is aggregate. Network totals are session estimates.",
   ]
 }

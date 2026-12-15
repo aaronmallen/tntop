@@ -129,6 +129,7 @@ fn rpc_result(message: Value, method: &str) -> Result<Value, Error> {
     return Err(Error::Rpc {
       method: method.into(),
       code: error["code"].as_i64().unwrap_or_default(),
+      errno: error["data"]["error"].as_i64(),
     });
   }
   message
@@ -152,7 +153,11 @@ pub enum Error {
   #[error("{0}")]
   Protocol(String),
   #[error("{method} failed (RPC {code}); check the API key's roles and server API version")]
-  Rpc { code: i64, method: String },
+  Rpc {
+    code: i64,
+    errno: Option<i64>,
+    method: String,
+  },
   #[error("server did not respond in time")]
   Timeout(#[from] tokio::time::error::Elapsed),
   #[error("server does not support API {0}; select a supported version in server settings")]
@@ -183,6 +188,7 @@ pub struct State {
   pools: Vec<PoolStatus>,
   pools_error: Option<String>,
   pools_updated_at: Option<Instant>,
+  read_only: &'static str,
   smb: Smb,
   smb_request: Option<watch::Sender<Option<String>>>,
   system_error: Option<String>,
@@ -318,7 +324,10 @@ async fn monitor(
   state: &mut State,
   smb_updates: &mut watch::Receiver<Option<String>>,
 ) -> Result<(), Error> {
+  state.read_only = "Read-only not enforced: connecting";
   let mut client = Client::connect(server, key).await?;
+  state.read_only = auth::restrict(&mut client, *server.api_version()).await?;
+  sender.send_replace(state.clone());
   state.version = client
     .call("system.version", json!([]))
     .await?
@@ -616,6 +625,7 @@ mod tests {
         let stream = acceptor.accept(stream).await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let mut scram = auth::tests::server_session();
+        let mut needs_restriction = false;
         while let Some(Ok(message)) = socket.next().await {
           if !message.is_text() {
             continue;
@@ -623,12 +633,23 @@ mod tests {
           let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
           let method = request["method"].as_str().unwrap();
           let result = match method {
-            "auth.login_ex" => auth::tests::reply(&mut scram, &request),
+            "auth.login_ex" => {
+              needs_restriction = true;
+              auth::tests::reply(&mut scram, &request)
+            }
+            "privilege.become_readonly" => {
+              assert!(needs_restriction);
+              needs_restriction = false;
+              Value::Null
+            }
             "auth.login_with_api_key" => {
               pretty_assertions::assert_eq!(request["params"], json!(["test-api-key"]));
               json!(authenticated)
             }
-            "system.version" => json!("TrueNAS-25.10.8"),
+            "system.version" => {
+              assert!(!needs_restriction, "restrict each connection before monitoring");
+              json!("TrueNAS-25.10.8")
+            }
             "zpool.query" => json!([{"name":"offline","status":"OFFLINE","healthy":false}]),
             "container.query" => json!([]),
             "service.query" => json!([{"state":"RUNNING"}]),

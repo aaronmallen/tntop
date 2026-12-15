@@ -260,7 +260,8 @@ fn draw_content(frame: &mut Frame, ui: &mut Ui, settings: &Settings) {
   let status = match state.error() {
     Some(error) => format!(" {error} | last sample {}", age(*state.updated_at())),
     None => format!(
-      " sample {} | API {}s | network totals: session estimates | GPU unavailable",
+      " {} | sample {} | API {}s | network totals: session estimates | GPU unavailable",
+      state.read_only(),
       age(*state.updated_at()),
       settings.update_ms().div_ceil(1000).max(2)
     ),
