@@ -97,6 +97,7 @@ jobs:
           AR_x86_64_pc_windows_gnu: x86_64-w64-mingw32-ar
         with:
           bin: tntop
+          include: ${{ matrix.target == 'x86_64-unknown-linux-gnu' && 'assets/tntop.desktop,assets/icon.svg,assets/icon.png' || '' }}
           target: ${{ matrix.target }}
           archive: tntop-$tag-$target
           leading-dir: true

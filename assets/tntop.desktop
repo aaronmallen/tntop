@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=tntop
+GenericName=TrueNAS Monitor
+Comment=Monitor resources and services on your TrueNAS server
+Icon=tntop
+TryExec=tntop
+Exec=tntop
+Terminal=true
+Categories=System;Monitor;ConsoleOnly;
+Keywords=truenas;nas;zfs;monitor;system;

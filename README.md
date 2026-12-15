@@ -45,6 +45,13 @@ curl -fsSL https://aaronmallen.dev/aaron/tntop/raw/branch/main/assets/install.sh
 Defaults are `~/.local/bin` on Unix and `%LOCALAPPDATA%\tntop\bin` on Windows.
 The installer prints PATH setup guidance when needed.
 
+On Linux, the installer also adds tntop to desktop launchers such as KRunner
+and Vicinae. It uses your default terminal and records the binary's absolute
+path, so the desktop session does not need that directory on `PATH`.
+Launcher files go under `${XDG_DATA_HOME:-$HOME/.local/share}`. Rerun the
+installer to refresh them. Older releases without these files still install
+the binary.
+
 For manual installation, download an archive from [Releases], verify it against
 the release's `SHA256SUMS`, and extract the binary into a directory on your PATH.
 
@@ -52,11 +59,28 @@ Linux needs a running, unlocked Secret Service keyring to store API keys.
 See the [ArchWiki keyring setup guide](https://wiki.archlinux.org/title/GNOME/Keyring)
 for daemon and session setup, including systems without a desktop.
 
+### Linux packagers
+
+Linux release archives include the following files beside the binary. Install
+them beneath your package prefix, usually `/usr`:
+
+| Archive file | Destination beneath the prefix |
+| --- | --- |
+| `tntop.desktop` | `share/applications/tntop.desktop` |
+| `icon.svg` | `share/icons/hicolor/scalable/apps/tntop.svg` |
+| `icon.png` | `share/icons/hicolor/48x48/apps/tntop.png` |
+
+The packaged desktop entry uses `Exec=tntop` and `TryExec=tntop`; install the
+binary on the desktop session's `PATH`, or set both keys to its absolute
+path. Keep `Terminal=true`. Refresh desktop and icon caches through your
+package manager's hooks. Remove the same three files when uninstalling.
+
 ## Update
 
 Choose **Update** in the main menu to install the latest stable release. It reports
 both versions, skips older releases, and checks the archive's SHA-256 checksum
 before replacing the executable. It leaves your settings and saved API keys alone.
+This updates only the binary. Rerun the Linux installer to refresh launcher files.
 
 Self-update needs `curl` and `tar` on PATH, including Windows' built-in versions.
 You must have write access to the executable's directory. The updater never asks
