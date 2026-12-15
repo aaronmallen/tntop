@@ -90,7 +90,18 @@ Add a server using its HTTP or HTTPS origin, such as `https://nas.local` or
 
 HTTPS uses encrypted WebSockets and the configured CA certificate or trusted
 certificate fingerprint. HTTP uses plain WebSockets and skips certificate checks
-and trust prompts. HTTP sends your API key and server data without encryption.
+and trust prompts. API 25.10 sends the API key without encryption over HTTP.
+
+API 27 uses SCRAM-SHA-512 through `auth.login_ex`, verifies the server proof,
+and never falls back to plaintext-key login. Enter the key owner's username
+when adding a server, or press **U** in Servers. Existing 27 entries prompt
+for a missing username; their saved keys remain intact. In config, use
+`username = "your-user"` in the server entry.
+
+Use a raw key in `<id>-<alphanumeric-key>` format. Precomputed-key exports
+are not supported. Verified the Rust client against TrueNAS-27.0.0 over
+certificate-pinned HTTPS, including both dashboard subscriptions.
+SCRAM leaves HTTP dashboard traffic unencrypted; prefer HTTPS.
 
 ## Start and configure
 

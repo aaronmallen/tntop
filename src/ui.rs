@@ -390,6 +390,12 @@ async fn run_terminal(
             value: Default::default(),
           });
         }
+        KeyCode::Char('U') if ui.picker && !settings.servers().is_empty() => {
+          ui.message = None;
+          ui.dialog = Some(manager::Dialog::Username {
+            value: input::Input::new(settings.servers()[ui.selected].username().as_deref().unwrap_or("")),
+          });
+        }
         KeyCode::Char('t') if ui.picker && !settings.servers().is_empty() => manager::discover(ui, settings),
         KeyCode::Char(']') if !ui.picker => storage::cycle(ui, settings, false),
         KeyCode::Char('[') if !ui.picker => storage::cycle(ui, settings, true),

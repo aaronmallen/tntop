@@ -47,6 +47,7 @@ fn lines() -> Vec<&'static str> {
     "  Enter             Open the selected server",
     "  a / d             Add / delete a server",
     "  e / t             Change API key / review HTTPS certificate",
+    "  U                 Change API key owner username (required for 27)",
     "  Tab / Up / Down   Switch fields in the add-server dialog",
     "",
     "Dashboard",
@@ -98,7 +99,9 @@ fn lines() -> Vec<&'static str> {
     "  Click the selected app row again to toggle its details.",
     "  Scroll over lists and Help. Disable mouse in General options.",
     "",
-    "HTTP sends API keys and server data without encryption.",
+    "API 25.10 HTTP sends the API key without encryption.",
+    "API 27 uses SCRAM with server proof; never falls back to plaintext.",
+    "HTTP still leaves dashboard data unencrypted. Prefer HTTPS.",
     "Disk I/O is aggregate. Network totals are session estimates.",
   ]
 }

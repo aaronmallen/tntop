@@ -529,6 +529,7 @@ fn picker(frame: &mut Frame, ui: &mut Ui, settings: &Settings) {
       ("d delete", ratatui::crossterm::event::KeyCode::Char('d')),
       ("t trust", ratatui::crossterm::event::KeyCode::Char('t')),
       ("e API key", ratatui::crossterm::event::KeyCode::Char('e')),
+      ("U username", ratatui::crossterm::event::KeyCode::Char('U')),
       ("m menu", ratatui::crossterm::event::KeyCode::Char('m')),
     ],
   );

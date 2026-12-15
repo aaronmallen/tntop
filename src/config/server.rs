@@ -20,6 +20,8 @@ pub struct Server {
   name: String,
   #[get = "pub"]
   url: Url,
+  #[get = "pub"]
+  username: Option<String>,
 }
 
 impl Server {
@@ -30,6 +32,7 @@ impl Server {
       certificate_sha256: None,
       name,
       url,
+      username: None,
     };
     server.validate()?;
     Ok(server)
@@ -44,6 +47,15 @@ impl Server {
   }
 
   pub fn validate(&self) -> Result<(), Error> {
+    if self
+      .username
+      .as_ref()
+      .is_some_and(|name| name.trim().is_empty() || name.chars().any(|c| c.is_control() || c == ':'))
+    {
+      return Err(Error::Invalid(
+        "API username must be nonempty with no control characters or colon".into(),
+      ));
+    }
     if let Some(pin) = &self.certificate_sha256
       && (pin.len() != 64 || !pin.bytes().all(|byte| byte.is_ascii_hexdigit()) || self.ca_cert.is_some())
     {
@@ -85,6 +97,11 @@ impl Server {
   pub fn with_certificate_sha256(mut self, fingerprint: String) -> Self {
     self.ca_cert = None;
     self.certificate_sha256 = Some(fingerprint);
+    self
+  }
+
+  pub fn with_username(mut self, username: String) -> Self {
+    self.username = Some(username);
     self
   }
 }

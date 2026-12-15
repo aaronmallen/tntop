@@ -16,10 +16,11 @@ use crate::{
 };
 
 pub(super) enum Dialog {
-  Add { field: usize, values: [Input; 4] },
+  Add { field: usize, values: [Input; 5] },
   Delete,
   Key { value: Input },
   Trust { fingerprint: String },
+  Username { value: Input },
 }
 
 pub(super) fn discover(ui: &mut Ui, settings: &Settings) {
@@ -47,6 +48,7 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, settings: &Settings) {
         format!("{} HTTP(S) URL: ", if *field == 1 { "›" } else { " " }),
         format!("{} CA PEM path (optional): ", if *field == 2 { "›" } else { " " },),
         format!("{} API (25.10 / 27): ", if *field == 3 { "›" } else { " " }),
+        format!("{} API username (27): ", if *field == 4 { "›" } else { " " }),
         String::new(),
         "For HTTPS, leave CA path empty to trust a certificate fingerprint.".into(),
       ],
@@ -73,6 +75,19 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, settings: &Settings) {
         String::new(),
         String::new(),
         "Enter save / Esc cancel".into(),
+      ],
+    ),
+    Some(Dialog::Username {
+      ..
+    }) => (
+      " API username ",
+      vec![
+        "API 27 needs the username that owns this API key.".into(),
+        "Your existing key stays in the system keyring.".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        "Enter saves / Esc cancels".into(),
       ],
     ),
     Some(Dialog::Trust {
@@ -127,7 +142,7 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, settings: &Settings) {
     values,
   }) = &ui.dialog
   {
-    for (index, (value, prefix)) in values.iter().zip([9, 16, 27, 21]).enumerate() {
+    for (index, (value, prefix)) in values.iter().zip([9, 16, 27, 21, 23]).enumerate() {
       let y = area.y + 3 + index as u16;
       if y < area.bottom().saturating_sub(1) {
         value.draw(
@@ -146,6 +161,17 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, settings: &Settings) {
     value.draw_masked(
       frame,
       Rect::new(area.x + 1, area.y + 4, area.width.saturating_sub(2), 1),
+    );
+  }
+  if let Some(Dialog::Username {
+    value,
+  }) = &ui.dialog
+    && area.height > 5
+  {
+    value.draw(
+      frame,
+      Rect::new(area.x + 1, area.y + 4, area.width.saturating_sub(2), 1),
+      true,
     );
   }
 }
@@ -187,6 +213,9 @@ pub(super) async fn handle(ui: &mut Ui, settings: &mut Settings, path: &Path, ke
           "27" | "v27.0.0" => client::Version::V27,
           _ => return Err(config::Error::Invalid("select API 25.10 or 27".into()).into()),
         });
+        if !values[4].value.trim().is_empty() {
+          server = server.with_username(values[4].value.trim().into());
+        }
         config::add_server(path, &server)?;
         settings.servers_mut().push(server);
         ui.sessions.push(None);
@@ -195,6 +224,20 @@ pub(super) async fn handle(ui: &mut Ui, settings: &mut Settings, path: &Path, ke
         open(ui, settings).await?;
       }
       _ => values[*field].handle(key),
+    },
+    Some(Dialog::Username {
+      value,
+    }) => match key {
+      KeyCode::Enter => {
+        let server = &mut settings.servers_mut()[ui.selected];
+        let username = value.value.trim().to_owned();
+        config::set_username(path, server, &username)?;
+        *server = server.clone().with_username(username);
+        ui.sessions[ui.selected] = None;
+        ui.dialog = None;
+        open(ui, settings).await?;
+      }
+      _ => value.handle(key),
     },
     Some(Dialog::Delete) => match key {
       KeyCode::Char('y') => {
@@ -252,6 +295,12 @@ pub(super) async fn open(ui: &mut Ui, settings: &Settings) -> Result<(), Error> 
   if ui.sessions[ui.selected].is_none() {
     ui.net_baselines.retain(|(server, _), _| *server != ui.selected);
     ui.picker = true;
+    if *server.api_version() == client::Version::V27 && server.username().is_none() {
+      ui.dialog = Some(Dialog::Username {
+        value: Default::default(),
+      });
+      return Ok(());
+    }
     let Some(key) = credentials::load(server).await? else {
       ui.dialog = Some(Dialog::Key {
         value: Default::default(),
@@ -351,7 +400,7 @@ mod tests {
       for dialog in [
         Dialog::Add {
           field: 1,
-          values: ["home", "https://nas.local", "", ""].map(Input::new),
+          values: ["home", "https://nas.local", "", "", ""].map(Input::new),
         },
         Dialog::Delete,
         Dialog::Key {
@@ -490,7 +539,7 @@ mod tests {
       let mut ui = ui();
       ui.dialog = Some(Dialog::Add {
         field: 0,
-        values: ["home", "ftp://nas.local", "", ""].map(Input::new),
+        values: ["home", "ftp://nas.local", "", "", ""].map(Input::new),
       });
       assert!(
         super::super::handle(&mut ui, &mut settings, &path, KeyCode::Enter)
@@ -522,7 +571,7 @@ mod tests {
       let mut ui = ui();
       ui.dialog = Some(Dialog::Add {
         field: 0,
-        values: ["hoem", "http://nas.local", "", ""].map(Input::new),
+        values: ["hoem", "http://nas.local", "", "", ""].map(Input::new),
       });
       for key in [
         KeyCode::Left,

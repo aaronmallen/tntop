@@ -1,3 +1,4 @@
+mod auth;
 mod container;
 mod model;
 mod pool;
@@ -65,7 +66,9 @@ impl Client {
       pending: VecDeque::new(),
       socket,
     };
-    if client.call("auth.login_with_api_key", json!([key])).await? != Value::Bool(true) {
+    if *server.api_version() == Version::V27 {
+      auth::login(&mut client, server, key).await?;
+    } else if client.call("auth.login_with_api_key", json!([key])).await? != Value::Bool(true) {
       return Err(Error::Authentication);
     }
     Ok(client)
@@ -138,6 +141,8 @@ fn rpc_result(message: Value, method: &str) -> Result<Value, Error> {
 pub enum Error {
   #[error("API key rejected; replace this server's key in your system keyring")]
   Authentication,
+  #[error("{0}")]
+  AuthProtocol(&'static str),
   #[error("cannot load CA certificate {}: {reason}", path.display())]
   CaCertificate { path: std::path::PathBuf, reason: String },
   #[error("connection closed")]
@@ -152,6 +157,8 @@ pub enum Error {
   Timeout(#[from] tokio::time::error::Elapsed),
   #[error("server does not support API {0}; select a supported version in server settings")]
   UnsupportedVersion(&'static str),
+  #[error("API 27 requires the API key owner's username; set it in Servers")]
+  UsernameRequired,
   #[error("WebSocket connection: {0}")]
   WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
 }
@@ -281,7 +288,10 @@ pub fn watch(
         log::warn!("collection stopped: {error}");
         state.error = Some(error.to_string());
         sender.send_replace(state.clone());
-        if matches!(error, Error::Authentication) {
+        if matches!(
+          error,
+          Error::Authentication | Error::AuthProtocol(_) | Error::UsernameRequired | Error::UnsupportedVersion(_)
+        ) {
           break;
         }
       }
@@ -605,6 +615,7 @@ mod tests {
         let (stream, _) = listener.accept().await.unwrap();
         let stream = acceptor.accept(stream).await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let mut scram = auth::tests::server_session();
         while let Some(Ok(message)) = socket.next().await {
           if !message.is_text() {
             continue;
@@ -612,6 +623,7 @@ mod tests {
           let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
           let method = request["method"].as_str().unwrap();
           let result = match method {
+            "auth.login_ex" => auth::tests::reply(&mut scram, &request),
             "auth.login_with_api_key" => {
               pretty_assertions::assert_eq!(request["params"], json!(["test-api-key"]));
               json!(authenticated)
@@ -1117,8 +1129,13 @@ mod tests {
     async fn it_keeps_metrics_when_optional_api_permissions_are_denied() {
       for version in [Version::V25_10, Version::V27] {
         let (server, peer) = server(true, false, vec![2]).await;
-        let server = server.with_api_version(version);
-        let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 100);
+        let server = server.with_api_version(version).with_username("test".into());
+        let key = if version == Version::V27 {
+          "1-testapikey"
+        } else {
+          "test-api-key"
+        };
+        let (mut receiver, _interval, task) = watch(server, Zeroizing::new(key.into()), 100);
         let state = timeout(Duration::from_secs(5), async {
           loop {
             receiver.changed().await.unwrap();
@@ -1152,8 +1169,13 @@ mod tests {
     async fn it_publishes_live_metrics_apps_and_system_details_and_stops_when_closed() {
       for version in [Version::V25_10, Version::V27] {
         let (server, peer) = server(true, true, vec![2]).await;
-        let server = server.with_api_version(version);
-        let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 100);
+        let server = server.with_api_version(version).with_username("test".into());
+        let key = if version == Version::V27 {
+          "1-testapikey"
+        } else {
+          "test-api-key"
+        };
+        let (mut receiver, _interval, task) = watch(server, Zeroizing::new(key.into()), 100);
         let state = timeout(Duration::from_secs(5), async {
           loop {
             receiver.changed().await.unwrap();

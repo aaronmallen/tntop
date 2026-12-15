@@ -368,6 +368,9 @@ pub fn add_server(path: &Path, server: &Server) -> Result<(), Error> {
   table["name"] = toml_edit::value(server.name());
   table["url"] = toml_edit::value(server.url().as_str());
   table["api_version"] = toml_edit::value(server.api_version().as_str());
+  if let Some(username) = server.username() {
+    table["username"] = toml_edit::value(username);
+  }
   if let Some(path) = server.ca_cert() {
     table["ca_cert"] = toml_edit::value(
       path
@@ -465,6 +468,31 @@ pub fn remove_server(path: &Path, server: &Server) -> Result<(), Error> {
   servers.remove(index);
   save(path, &document)
 }
+
+pub fn set_username(path: &Path, server: &Server, username: &str) -> Result<(), Error> {
+  server.clone().with_username(username.into()).validate()?;
+  let mut document = std::fs::read_to_string(path)?.parse::<toml_edit::DocumentMut>()?;
+  let entry = document
+    .get_mut("servers")
+    .and_then(toml_edit::Item::as_array_of_tables_mut)
+    .and_then(|servers| {
+      servers.iter_mut().find(|entry| {
+        entry.get("name").and_then(toml_edit::Item::as_str) == Some(server.name())
+          && entry
+            .get("url")
+            .and_then(toml_edit::Item::as_str)
+            .and_then(|url| url.parse::<url::Url>().ok())
+            .as_ref()
+            == Some(server.url())
+      })
+    })
+    .ok_or_else(|| Error::Invalid("server changed or is missing from the config file".into()))?;
+  if entry.get("username").and_then(toml_edit::Item::as_str) != server.username().as_deref() {
+    return Err(Error::Invalid("server username changed; restart tntop".into()));
+  }
+  entry["username"] = toml_edit::value(username);
+  save(path, &document)
+}
 fn save(path: &Path, document: &toml_edit::DocumentMut) -> Result<(), Error> {
   let parent = path
     .parent()
@@ -480,6 +508,27 @@ fn save(path: &Path, document: &toml_edit::DocumentMut) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn it_adds_a_username_without_replacing_existing_connection_settings() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    std::fs::write(
+      &path,
+      "# keep\n[[servers]]\nname = 'nas'\nurl = 'https://nas.local'\napi_version = 'v27.0.0'\ncustom = 'keep'\n",
+    )
+    .unwrap();
+    let settings = super::load(&path).unwrap();
+    let server = &settings.servers()[0];
+    assert!(server.username().is_none());
+    super::set_username(&path, server, "operator").unwrap();
+    assert_eq!(
+      super::load(&path).unwrap().servers()[0].username().as_deref(),
+      Some("operator")
+    );
+    assert!(std::fs::read_to_string(&path).unwrap().contains("custom = 'keep'"));
+    assert!(super::set_username(&path, server, "other").is_err());
+  }
+
   use super::*;
 
   mod save_preferences {
