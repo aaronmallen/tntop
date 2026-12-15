@@ -38,15 +38,25 @@ impl AppStats {
 #[derive(Clone, Debug, Deserialize, Getters)]
 #[get = "pub"]
 pub struct Application {
+  action_required: Option<bool>,
   #[serde(default)]
   human_version: Option<String>,
   image_updates_available: bool,
+  latest_app_version: Option<String>,
   name: String,
   state: String,
   upgrade_available: bool,
 }
 
 impl Application {
+  pub fn attention(&self) -> &'static str {
+    match self.action_required {
+      Some(true) => "YES",
+      Some(false) => "-",
+      None => "N/A",
+    }
+  }
+
   pub fn update(&self) -> &'static str {
     if self.upgrade_available || self.image_updates_available {
       "available"

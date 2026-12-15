@@ -95,7 +95,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, state: &State, ui: &mut Ui, se
   };
   let [table_area, detail, status] = Layout::vertical([
     Constraint::Min(1),
-    Constraint::Length(if ui.app_details { 5 } else { 0 }),
+    Constraint::Length(if ui.app_details { 6 } else { 0 }),
     Constraint::Length(1),
   ])
   .areas(inner);
@@ -152,6 +152,11 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, state: &State, ui: &mut Ui, se
       Cell::from(app.state().as_str()).style(Style::default().fg(color)),
       Cell::from(if app.update() == "available" { "YES" } else { "-" })
         .style(Style::default().fg(theme.color(if settings.apps_colors() { "hi_fg" } else { "main_fg" }))),
+      Cell::from(if *app.action_required() == Some(true) {
+        "YES"
+      } else {
+        "-"
+      }),
     ];
     if !compact && settings.apps_cpu_graphs() {
       let history = sparkline(
@@ -207,8 +212,9 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, state: &State, ui: &mut Ui, se
     Constraint::Min(7),
     Constraint::Length(if compact { 8 } else { 10 }),
     Constraint::Length(3),
+    Constraint::Length(3),
   ];
-  let mut headings = vec!["NAME", "STATE", "UPD"];
+  let mut headings = vec!["NAME", "STATE", "UPD", "ACT"];
   if !compact && settings.apps_cpu_graphs() {
     columns.push(Constraint::Length(8));
     headings.push("CPU");
@@ -266,9 +272,14 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, state: &State, ui: &mut Ui, se
           Style::default().fg(theme.color("title")),
         ),
         Line::from(format!(
-          " State: {}{}",
+          " State: {}{} | Action: {}",
           app.state(),
-          if ui.app_follow.is_some() { " | following" } else { "" }
+          if ui.app_follow.is_some() { " | following" } else { "" },
+          app.attention()
+        )),
+        Line::from(format!(
+          " Latest version: {}",
+          app.latest_app_version().as_deref().unwrap_or("N/A")
         )),
         Line::from(
           stats
@@ -418,6 +429,37 @@ mod tests {
   }
 
   use super::*;
+
+  #[test]
+  fn it_shows_attention_and_latest_versions_without_color() {
+    let state = crate::client::fixtures::state();
+    let settings = Settings::default()
+      .with_preference("apps_colors", json!(false))
+      .unwrap();
+    let mut ui = Ui::default();
+    ui.app_details = true;
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 24)).unwrap();
+    for (name, attention, latest) in [
+      ("forgejo", "YES", "17.0.2"),
+      ("postgres", "-", "N/A"),
+      ("jellyfin", "N/A", "N/A"),
+    ] {
+      ui.app_selected = Some(name.into());
+      terminal
+        .draw(|frame| draw(frame, frame.area(), &state, &mut ui, &settings))
+        .unwrap();
+      let text: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+      assert!(text.contains("ACT"));
+      assert!(text.contains(&format!("Action: {attention}")));
+      assert!(text.contains(&format!("Latest version: {latest}")));
+    }
+  }
 
   #[test]
   fn it_keeps_identity_through_sort_and_filter_and_renders_the_selected_units() {

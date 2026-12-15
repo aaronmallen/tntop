@@ -19,8 +19,8 @@ pub(crate) fn state() -> State {
   let now = Instant::now();
   let mut state = State {
     apps: Some(Version::V25_10.apps(json!([
-      {"name":"forgejo","state":"RUNNING","image_updates_available":false,"upgrade_available":true,"human_version":"17.0.1"},
-      {"name":"postgres","state":"RUNNING","image_updates_available":false,"upgrade_available":false,"human_version":"18.0"},
+      {"name":"forgejo","state":"RUNNING","image_updates_available":false,"upgrade_available":true,"human_version":"17.0.1","action_required":true,"latest_app_version":"17.0.2"},
+      {"name":"postgres","state":"RUNNING","image_updates_available":false,"upgrade_available":false,"human_version":"18.0","action_required":false,"latest_app_version":null},
       {"name":"jellyfin","state":"STOPPED","image_updates_available":false,"upgrade_available":false,"human_version":"10.11"}
     ])).unwrap()),
     apps_updated_at: Some(now),
