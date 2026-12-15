@@ -47,7 +47,13 @@ impl Client {
       Duration::from_secs(15),
       tokio_tungstenite::connect_async_tls_with_config(url.as_str(), None, false, connector),
     )
-    .await??;
+    .await?
+    .map_err(|error| match &error {
+      tokio_tungstenite::tungstenite::Error::Http(response) if response.status().as_u16() == 404 => {
+        Error::UnsupportedVersion(server.api_version().as_str())
+      }
+      _ => Error::WebSocket(error),
+    })?;
     let mut client = Self {
       id: 0,
       pending: VecDeque::new(),
@@ -138,6 +144,8 @@ pub enum Error {
   Rpc { code: i64, method: String },
   #[error("server did not respond in time")]
   Timeout(#[from] tokio::time::error::Elapsed),
+  #[error("server does not support API {0}; select a supported version in server settings")]
+  UnsupportedVersion(&'static str),
   #[error("WebSocket connection: {0}")]
   WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
 }
@@ -183,41 +191,44 @@ impl State {
   }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub enum Version {
   #[default]
   #[serde(rename = "v25.10.0")]
   V25_10,
+  #[serde(rename = "v27.0.0")]
+  V27,
 }
 
 impl Version {
   pub fn as_str(&self) -> &'static str {
     match self {
       Self::V25_10 => "v25.10.0",
+      Self::V27 => "v27.0.0",
     }
   }
 
   fn app_stats(&self, value: Value) -> Result<BTreeMap<String, AppStats>, Error> {
     match self {
-      Self::V25_10 => v25_10::app_stats(value),
+      Self::V25_10 | Self::V27 => v25_10::app_stats(value),
     }
   }
 
   fn apps(&self, value: Value) -> Result<Vec<Application>, Error> {
     match self {
-      Self::V25_10 => Ok(serde_json::from_value(value)?),
+      Self::V25_10 | Self::V27 => Ok(serde_json::from_value(value)?),
     }
   }
 
   fn metrics(&self, value: Value) -> Result<Metrics, Error> {
     match self {
-      Self::V25_10 => v25_10::metrics(value),
+      Self::V25_10 | Self::V27 => v25_10::metrics(value),
     }
   }
 
   fn system_info(&self, value: Value) -> Result<SystemInfo, Error> {
     match self {
-      Self::V25_10 => Ok(serde_json::from_value(value)?),
+      Self::V25_10 | Self::V27 => Ok(serde_json::from_value(value)?),
     }
   }
 }
@@ -568,6 +579,31 @@ mod tests {
       use super::*;
 
       #[tokio::test]
+      async fn it_distinguishes_an_unsupported_api_from_authentication() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = tokio::spawn(async move {
+          let (mut stream, _) = listener.accept().await.unwrap();
+          use tokio::io::{AsyncReadExt, AsyncWriteExt};
+          let mut request = [0; 2048];
+          let count = stream.read(&mut request).await.unwrap();
+          assert!(String::from_utf8_lossy(&request[..count]).contains("/api/v27.0.0"));
+          stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        });
+        let server = Server::new("test".into(), format!("http://{address}").parse().unwrap())
+          .unwrap()
+          .with_api_version(Version::V27);
+        assert!(matches!(
+          Client::connect(&server, "test").await,
+          Err(Error::UnsupportedVersion("v27.0.0"))
+        ));
+        peer.await.unwrap();
+      }
+
+      #[tokio::test]
       async fn it_authenticates_over_http_without_reading_certificates() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -641,6 +677,22 @@ mod tests {
 
   mod version {
     use super::*;
+
+    #[test]
+    fn it_reads_both_contracts_with_optional_data_absent() {
+      for version in [Version::V25_10, Version::V27] {
+        let metrics = version
+          .metrics(json!({
+            "cpu":{"cpu":{"usage":25}},
+            "memory":{"physical_memory_total":1000,"physical_memory_available":400,"arc_size":200},
+            "interfaces":{}
+          }))
+          .unwrap();
+        assert!(metrics.disks().is_none());
+        assert!(metrics.pools().is_empty());
+        assert!(version.app_stats(json!([])).unwrap().is_empty());
+      }
+    }
 
     mod apps {
       use pretty_assertions::assert_eq;
@@ -858,61 +910,67 @@ mod tests {
 
     #[tokio::test]
     async fn it_keeps_metrics_when_optional_api_permissions_are_denied() {
-      let (server, peer) = server(true, false, vec![2]).await;
-      let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 100);
-      let state = timeout(Duration::from_secs(5), async {
-        loop {
-          receiver.changed().await.unwrap();
-          let state = receiver.borrow().clone();
-          if state.updated_at().is_some()
-            && state.apps_error().is_some()
-            && state.system_error().is_some()
-            && state.app_stats_error().is_some()
-          {
-            break state;
+      for version in [Version::V25_10, Version::V27] {
+        let (server, peer) = server(true, false, vec![2]).await;
+        let server = server.with_api_version(version);
+        let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 100);
+        let state = timeout(Duration::from_secs(5), async {
+          loop {
+            receiver.changed().await.unwrap();
+            let state = receiver.borrow().clone();
+            if state.updated_at().is_some()
+              && state.apps_error().is_some()
+              && state.system_error().is_some()
+              && state.app_stats_error().is_some()
+            {
+              break state;
+            }
           }
-        }
-      })
-      .await
-      .unwrap();
-      assert!(state.error().is_none());
-      assert!(state.apps().is_none());
-      assert!(state.apps_error().as_ref().unwrap().contains("app.query"));
-      assert!(!state.apps_error().as_ref().unwrap().contains("private server details"));
-      assert_eq!(state.history().back().unwrap().cpu()["cpu"].usage(), 25.0);
-      drop(receiver);
-      timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
-      timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
+        })
+        .await
+        .unwrap();
+        assert!(state.error().is_none());
+        assert!(state.apps().is_none());
+        assert!(state.apps_error().as_ref().unwrap().contains("app.query"));
+        assert!(!state.apps_error().as_ref().unwrap().contains("private server details"));
+        assert_eq!(state.history().back().unwrap().cpu()["cpu"].usage(), 25.0);
+        drop(receiver);
+        timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+        timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
+      }
     }
 
     #[tokio::test]
     async fn it_publishes_live_metrics_apps_and_system_details_and_stops_when_closed() {
-      let (server, peer) = server(true, true, vec![2]).await;
-      let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 100);
-      let state = timeout(Duration::from_secs(5), async {
-        loop {
-          receiver.changed().await.unwrap();
-          let state = receiver.borrow().clone();
-          if state.updated_at().is_some()
-            && state.apps().is_some()
-            && state.system_info().is_some()
-            && !state.app_history().is_empty()
-          {
-            break state;
+      for version in [Version::V25_10, Version::V27] {
+        let (server, peer) = server(true, true, vec![2]).await;
+        let server = server.with_api_version(version);
+        let (mut receiver, _interval, task) = watch(server, Zeroizing::new("test-api-key".into()), 100);
+        let state = timeout(Duration::from_secs(5), async {
+          loop {
+            receiver.changed().await.unwrap();
+            let state = receiver.borrow().clone();
+            if state.updated_at().is_some()
+              && state.apps().is_some()
+              && state.system_info().is_some()
+              && !state.app_history().is_empty()
+            {
+              break state;
+            }
           }
-        }
-      })
-      .await
-      .unwrap();
-      assert_eq!(state.version(), "TrueNAS-25.10.8");
-      assert_eq!(state.system_info().as_ref().unwrap().model(), "Test CPU");
-      assert_eq!(state.apps().as_ref().unwrap()[0].update(), "available");
-      assert_eq!(*state.app_history().back().unwrap()["postgres"].cpu_usage(), 2.5);
-      assert_eq!(state.network_totals()["eth0"].downloaded(), 0.0);
-      assert!(state.error().is_none());
-      drop(receiver);
-      timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
-      timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
+        })
+        .await
+        .unwrap();
+        assert_eq!(state.version(), "TrueNAS-25.10.8");
+        assert_eq!(state.system_info().as_ref().unwrap().model(), "Test CPU");
+        assert_eq!(state.apps().as_ref().unwrap()[0].update(), "available");
+        assert_eq!(*state.app_history().back().unwrap()["postgres"].cpu_usage(), 2.5);
+        assert_eq!(state.network_totals()["eth0"].downloaded(), 0.0);
+        assert!(state.error().is_none());
+        drop(receiver);
+        timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+        timeout(Duration::from_secs(5), peer).await.unwrap().unwrap();
+      }
     }
 
     #[tokio::test]

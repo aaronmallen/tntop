@@ -16,7 +16,7 @@ use crate::{
 };
 
 pub(super) enum Dialog {
-  Add { field: usize, values: [Input; 3] },
+  Add { field: usize, values: [Input; 4] },
   Delete,
   Key { value: Input },
   Trust { fingerprint: String },
@@ -46,6 +46,7 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, settings: &Settings) {
         format!("{} Name: ", if *field == 0 { "›" } else { " " }),
         format!("{} HTTP(S) URL: ", if *field == 1 { "›" } else { " " }),
         format!("{} CA PEM path (optional): ", if *field == 2 { "›" } else { " " },),
+        format!("{} API (25.10 / 27): ", if *field == 3 { "›" } else { " " }),
         String::new(),
         "For HTTPS, leave CA path empty to trust a certificate fingerprint.".into(),
       ],
@@ -126,7 +127,7 @@ pub(super) fn draw(frame: &mut Frame, ui: &Ui, settings: &Settings) {
     values,
   }) = &ui.dialog
   {
-    for (index, (value, prefix)) in values.iter().zip([9, 16, 27]).enumerate() {
+    for (index, (value, prefix)) in values.iter().zip([9, 16, 27, 21]).enumerate() {
       let y = area.y + 3 + index as u16;
       if y < area.bottom().saturating_sub(1) {
         value.draw(
@@ -181,6 +182,11 @@ pub(super) async fn handle(ui: &mut Ui, settings: &mut Settings, path: &Path, ke
         if !values[2].value.trim().is_empty() {
           server = server.with_ca_cert(std::fs::canonicalize(values[2].value.trim())?);
         }
+        server = server.with_api_version(match values[3].value.trim() {
+          "" | "25.10" | "v25.10.0" => client::Version::V25_10,
+          "27" | "v27.0.0" => client::Version::V27,
+          _ => return Err(config::Error::Invalid("select API 25.10 or 27".into()).into()),
+        });
         config::add_server(path, &server)?;
         settings.servers_mut().push(server);
         ui.sessions.push(None);
@@ -341,7 +347,7 @@ mod tests {
       for dialog in [
         Dialog::Add {
           field: 1,
-          values: ["home", "https://nas.local", ""].map(Input::new),
+          values: ["home", "https://nas.local", "", ""].map(Input::new),
         },
         Dialog::Delete,
         Dialog::Key {
@@ -480,7 +486,7 @@ mod tests {
       let mut ui = ui();
       ui.dialog = Some(Dialog::Add {
         field: 0,
-        values: ["home", "ftp://nas.local", ""].map(Input::new),
+        values: ["home", "ftp://nas.local", "", ""].map(Input::new),
       });
       assert!(
         super::super::handle(&mut ui, &mut settings, &path, KeyCode::Enter)
@@ -512,7 +518,7 @@ mod tests {
       let mut ui = ui();
       ui.dialog = Some(Dialog::Add {
         field: 0,
-        values: ["hoem", "http://nas.local", ""].map(Input::new),
+        values: ["hoem", "http://nas.local", "", ""].map(Input::new),
       });
       for key in [
         KeyCode::Left,

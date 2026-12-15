@@ -72,6 +72,11 @@ impl Server {
     Ok(())
   }
 
+  pub fn with_api_version(mut self, version: Version) -> Self {
+    self.api_version = version;
+    self
+  }
+
   pub fn with_ca_cert(mut self, path: PathBuf) -> Self {
     self.ca_cert = Some(path);
     self

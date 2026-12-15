@@ -469,18 +469,24 @@ fn picker(frame: &mut Frame, ui: &mut Ui, settings: &Settings) {
       Some(session) if session.receiver.borrow().updated_at().is_some() => "monitoring",
       Some(_) => "connecting",
     };
-    Row::new([server.name().as_str(), server.url().as_str(), status])
+    Row::new([
+      server.name().as_str(),
+      server.url().as_str(),
+      server.api_version().as_str(),
+      status,
+    ])
   });
   let table = Table::new(
     rows,
     [
       Constraint::Percentage(25),
-      Constraint::Percentage(55),
+      Constraint::Percentage(35),
+      Constraint::Length(10),
       Constraint::Percentage(20),
     ],
   )
   .block(panel(" servers ", "cpu_box", &ui.theme))
-  .header(Row::new(["NAME", "ADDRESS", "STATUS"]))
+  .header(Row::new(["NAME", "ADDRESS", "API", "STATUS"]))
   .row_highlight_style(
     Style::default()
       .fg(ui.theme.color("selected_fg"))

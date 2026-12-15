@@ -69,6 +69,16 @@ Once final replacement starts, exit waits for that atomic step to finish.
 
 ## Connections
 
+tntop supports the `v25.10.0` and `v27.0.0` API contracts. Choose 25.10 or 27
+when adding a server. For an existing server, set `api_version = "v27.0.0"`
+in its `[[servers]]` config entry and restart. Omitted versions retain 25.10.
+The server list shows the selected contract; tntop does not switch it on upgrade.
+
+Verified on TrueNAS-27.0.0: both versioned endpoints authenticate, return
+`system.info` and `app.query`, and stream `reporting.realtime` and `app.stats`.
+The live samples include CPU, memory, network, pool capacity, disk I/O, and
+11 Apps. This check used loopback WebSockets through SSH on December 15, 2026.
+
 Add a server using its HTTP or HTTPS origin, such as `https://nas.local` or
 `http://nas.local:8080`. Do not include a path, credentials or query string.
 
